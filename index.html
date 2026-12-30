@@ -37,20 +37,63 @@ button:disabled{opacity:.4;cursor:default}
 #stage:fullscreen #v,#stage.theater #v{flex:1;min-height:0;max-height:none}
 #log{height:130px;overflow-y:auto;margin-bottom:8px;overflow-wrap:anywhere}
 #msg{flex:1;min-width:0}
+
+/* ---------- first page ---------- */
+body.home{min-height:100vh;display:grid;align-content:center;background:radial-gradient(circle at 50% -10%,#4a2a5e 0,var(--bg) 60%)}
+body.home h1{text-align:center;font-size:clamp(2rem,7vw,3.4rem);letter-spacing:-.02em}
+body.home #tagline{text-align:center}
+.ticket{display:flex;max-width:760px;margin:26px auto 0;color:#2a1630;filter:drop-shadow(0 18px 30px #0008)}
+.pass,.stub{background:#fdf4e8;padding:26px}
+.pass{flex:1;border-radius:18px 0 0 18px;-webkit-mask:radial-gradient(circle at 100% 0,#0000 14px,#000 15px) top/100% 51% no-repeat,radial-gradient(circle at 100% 100%,#0000 14px,#000 15px) bottom/100% 51% no-repeat;mask:radial-gradient(circle at 100% 0,#0000 14px,#000 15px) top/100% 51% no-repeat,radial-gradient(circle at 100% 100%,#0000 14px,#000 15px) bottom/100% 51% no-repeat}
+.stub{width:230px;border-radius:0 18px 18px 0;border-left:2px dashed #b9a0b8;display:flex;flex-direction:column;justify-content:center;gap:10px;-webkit-mask:radial-gradient(circle at 0 0,#0000 14px,#000 15px) top/100% 51% no-repeat,radial-gradient(circle at 0 100%,#0000 14px,#000 15px) bottom/100% 51% no-repeat;mask:radial-gradient(circle at 0 0,#0000 14px,#000 15px) top/100% 51% no-repeat,radial-gradient(circle at 0 100%,#0000 14px,#000 15px) bottom/100% 51% no-repeat}
+.kicker{text-transform:uppercase;letter-spacing:.14em;font-size:.72rem;font-weight:700;color:#a02d52}
+.hero{font-size:clamp(1.8rem,5vw,2.7rem);line-height:1.1;font-weight:800;margin:10px 0 18px}
+.hero em{font-style:normal;color:#e0325a}
+.route{display:flex;align-items:center;gap:8px;font-size:.85rem;font-weight:700;margin-bottom:20px}
+.route i{flex:1;border-top:3px dotted #e0325a}
+.route b{font-size:1.8rem;animation:hop 1.6s ease-in-out infinite}
+@keyframes hop{50%{transform:translateY(-7px) rotate(8deg)}}
+button.big{width:100%;font-size:1.15rem;padding:13px}
+.stub input,.stub button{width:100%;background:#fff;color:#2a1630;border-color:#cbb6c8;text-align:center}
+.stub button{background:#2a1630;color:#fdf4e8;font-weight:700}
+.barcode{height:38px;margin-top:8px;background:repeating-linear-gradient(90deg,#2a1630 0 2px,#0000 2px 5px,#2a1630 5px 9px,#0000 9px 11px)}
+.steps{display:flex;gap:12px;max-width:760px;margin:26px auto 0;padding:0;list-style:none;counter-reset:s}
+.steps li{flex:1;counter-increment:s;color:var(--dim);font-size:.9rem;border-top:2px solid var(--line);padding-top:10px}
+.steps li::before{content:counter(s);display:block;color:var(--sun);font-weight:800;font-size:1.3rem}
+.steps b{color:var(--text)}
+@media (max-width:620px){
+  .ticket,.steps{flex-direction:column}
+  .pass{border-radius:18px 18px 0 0;-webkit-mask:none;mask:none}
+  .stub{width:auto;border-radius:0 0 18px 18px;border-left:0;border-top:2px dashed #b9a0b8;-webkit-mask:none;mask:none}
+}
+@media (prefers-reduced-motion:reduce){.route b{animation:none}}
 </style>
 </head>
-<body>
+<body class="home">
 <main>
 <h1 id="title"></h1>
 <p class="dim" id="tagline">Miles apart, same scene.</p>
 
-<section class="card" id="lobby">
-  <div class="row">
-    <button class="main" id="create">Create room</button>
-    <span class="dim">or</span>
-    <input id="code" placeholder="Room code" maxlength="12" autocapitalize="off">
-    <button id="enter">Join</button>
+<section id="lobby">
+  <div class="ticket">
+    <div class="pass">
+      <p class="kicker">Tonight's show · Admit two</p>
+      <p class="hero">One movie.<br>Two cities.<br><em>Zero spoilers.</em></p>
+      <div class="route" aria-hidden="true"><span>You</span><i></i><b>🍿</b><i></i><span>Your person</span></div>
+      <button class="main big" id="create">Create room</button>
+    </div>
+    <div class="stub">
+      <p class="kicker">Got an invite?</p>
+      <input id="code" placeholder="Room code" maxlength="12" autocapitalize="off" aria-label="Room code">
+      <button id="enter">Join</button>
+      <div class="barcode" aria-hidden="true"></div>
+    </div>
   </div>
+  <ol class="steps">
+    <li><b>Make a room</b> and send the link</li>
+    <li><b>Each pick your copy</b> of the movie. Nothing is uploaded</li>
+    <li><b>Press play.</b> Pause and skip stay in sync</li>
+  </ol>
 </section>
 
 <section id="room" hidden>
@@ -330,7 +373,7 @@ function start(code, host){
   room = code; isHost = host;
   location.hash = code;
   try { if (host) sessionStorage.setItem("arnHost", code); } catch {}
-  $("lobby").hidden = true; $("room").hidden = false; $("roomCode").textContent = code;
+  document.body.classList.remove("home"); $("lobby").hidden = true; $("room").hidden = false; $("roomCode").textContent = code;
   open();
 }
 function open(){

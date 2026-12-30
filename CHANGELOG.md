@@ -6,6 +6,7 @@
 
 ### Changed
 - Renamed the app to Popcorn Door Se
+- New ticket-style first page
 
 ## [1.0.0] - 2026-12-30
 ### Added
