@@ -14,6 +14,7 @@ The app is called **Popcorn Door Se** ("popcorn from afar").
 - Gradual drift correction
 - Local files only: video is never uploaded
 - `.srt` and `.vtt` subtitles
+- Optional video call in a movable window over the movie, with mic and camera toggles
 - Chat, emoji reactions and quick messages
 - Keyboard shortcuts: `Space`/`K` play or pause, `←`/`→` 10s (with `Shift`, 20s), `F` full screen
 - Rejoins after a reload or a dropped connection
@@ -26,7 +27,7 @@ The app is called **Popcorn Door Se** ("popcorn from afar").
 MP4 with H.264 video and AAC audio works best. Many browsers can't play HEVC video or AC3 audio.
 
 ## How it works
-One static file, `index.html`, with no build step. The two browsers connect over a WebRTC data channel, using [PeerJS](https://peerjs.com) to find each other. Only playback state, file name and length, and chat messages are sent.
+One static file, `index.html`, with no build step. The two browsers connect over a WebRTC data channel, using [PeerJS](https://peerjs.com) to find each other. Playback state, file name and length, chat messages and, if you join the call, your camera and mic are sent to your partner. The movie file is not.
 
 The room creator is the host. Every change carries a revision number: the newest wins, and the host wins a tie. The host also resends the state every 2 seconds.
 
@@ -41,7 +42,7 @@ Open http://localhost:8000.
 pip install playwright && playwright install chromium   # also needs ffmpeg
 python tests/test_sync.py
 ```
-The tests replace PeerJS with a local stand-in, so they check the sync logic and not real network connectivity.
+The tests replace PeerJS with a local stand-in, so they check the sync and call logic, not real network connectivity or real audio and video transfer.
 
 ## Limitations
 - Two people per room

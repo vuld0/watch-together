@@ -19,7 +19,12 @@ button.main,.btn.main{background:var(--hot);border-color:var(--hot);color:#1a081
 button:disabled{opacity:.4;cursor:default}
 [hidden]{display:none!important}
 #stage{position:relative;background:#000;border-radius:14px;overflow:hidden;margin-top:14px}
-video{display:block;width:100%;max-height:70vh;min-height:220px}
+#v{display:block;width:100%;max-height:70vh;min-height:220px}
+#cam{position:absolute;top:12px;right:12px;width:clamp(120px,24%,240px);aspect-ratio:4/3;background:#000;border:2px solid var(--line);border-radius:12px;overflow:hidden;cursor:grab;touch-action:none;z-index:2}
+#cam.big{width:clamp(180px,42%,440px)}
+#cam video{width:100%;height:100%;object-fit:cover}
+#cam #me{position:absolute;right:4px;bottom:4px;width:32%;height:32%;border-radius:8px;border:1px solid var(--line);transform:scaleX(-1)}
+#camNote{position:absolute;left:6px;top:4px;font-size:.75rem;text-shadow:0 0 4px #000}
 #toast{position:absolute;top:12px;left:50%;transform:translateX(-50%);background:#000c;padding:6px 14px;border-radius:99px;pointer-events:none;white-space:nowrap;max-width:94%;overflow:hidden;text-overflow:ellipsis}
 #join{position:absolute;inset:0;margin:auto;width:max-content;height:max-content}
 #fly{position:absolute;inset:0;pointer-events:none;overflow:hidden}
@@ -29,7 +34,7 @@ video{display:block;width:100%;max-height:70vh;min-height:220px}
 #seek{width:100%;padding:0;accent-color:var(--hot)}
 #stage:fullscreen,#stage.theater{display:flex;flex-direction:column;border-radius:0;margin:0}
 #stage.theater{position:fixed;inset:0;z-index:9}
-#stage:fullscreen video,#stage.theater video{flex:1;min-height:0;max-height:none}
+#stage:fullscreen #v,#stage.theater #v{flex:1;min-height:0;max-height:none}
 #log{height:130px;overflow-y:auto;margin-bottom:8px;overflow-wrap:anywhere}
 #msg{flex:1;min-width:0}
 </style>
@@ -62,6 +67,11 @@ video{display:block;width:100%;max-height:70vh;min-height:220px}
   <div id="stage">
     <video id="v" playsinline preload="auto"></video>
     <div id="fly"></div>
+    <div id="cam" hidden title="Drag to move, click to resize">
+      <video id="them" autoplay playsinline></video>
+      <video id="me" autoplay playsinline muted></video>
+      <span id="camNote"></span>
+    </div>
     <div id="toast" hidden></div>
     <button class="main" id="join" hidden>Tap to join, the movie is playing</button>
     <div id="bar">
@@ -73,6 +83,11 @@ video{display:block;width:100%;max-height:70vh;min-height:220px}
         <span id="time" class="dim">0:00 / 0:00</span>
         <input type="range" id="vol" min="0" max="1" step="0.05" value="1" aria-label="Volume" style="width:90px;padding:0">
         <button id="full">Full screen</button>
+      </div>
+      <div class="row" style="margin-top:6px">
+        <button id="callBtn">📹 Join video call</button>
+        <button id="micBtn" hidden>🎤 Mic on</button>
+        <button id="camBtn" hidden>📷 Camera on</button>
       </div>
       <div class="row" id="reacts" style="margin-top:6px">
         <button>❤️</button><button>😂</button><button>😭</button><button>😱</button>
@@ -168,6 +183,99 @@ setInterval(() => {
   if (now() - lastSeen > 8000) conn.close(), lost(conn);
 }, 2000);
 
+/* ---------- video call ---------- */
+// Each side opts in. Once both have joined, the room creator places the call.
+let local = null, call = null, theyJoined = false, joining = false;
+
+function callNote(){
+  $("camNote").textContent = call && $("them").srcObject ? "" : theyJoined ? "Connecting..." : "Waiting for your partner";
+}
+function startCall(){
+  if (!isHost || !local || !theyJoined || !online()) return;
+  hangUp();
+  watchCall(peer.call(conn.peer, local));
+}
+function watchCall(c){
+  call = c;
+  c.on("stream", remote => {
+    if (call !== c) return;
+    $("them").srcObject = remote;
+    $("them").play().catch(() => toast("Tap the video window to hear your partner"));
+    callNote();
+  });
+  c.on("close", () => { if (call === c) { call = null; $("them").srcObject = null; callNote(); } });
+}
+function hangUp(){
+  const c = call; call = null; c?.close();
+  $("them").srcObject = null; callNote();
+}
+// stands in for a missing camera, so your partner's picture still comes through
+function blankTrack(){
+  const c = Object.assign(document.createElement("canvas"), { width:64, height:48 });
+  c.getContext("2d").fillRect(0, 0, 64, 48);
+  return c.captureStream(1).getVideoTracks()[0];
+}
+async function joinCall(){
+  const audio = { echoCancellation:true, noiseSuppression:true };
+  try { local = await navigator.mediaDevices.getUserMedia({ audio, video:{ width:640, height:480 } }); }
+  catch {
+    try {
+      local = await navigator.mediaDevices.getUserMedia({ audio });
+      local.addTrack(blankTrack());
+      toast("No camera, joining with voice only");
+    } catch { return toast("Allow mic and camera access to join the call"); }
+  }
+  $("me").srcObject = local; $("cam").hidden = false;
+  $("callBtn").textContent = "Leave call";
+  $("micBtn").hidden = $("camBtn").hidden = false;
+  $("micBtn").textContent = "🎤 Mic on"; $("camBtn").textContent = "📷 Camera on";
+  send({ type:"call", on:true });
+  callNote(); startCall();
+}
+function leaveCall(){
+  send({ type:"call", on:false });
+  hangUp();
+  local?.getTracks().forEach(t => t.stop()); local = null;
+  $("me").srcObject = null; $("cam").hidden = true;
+  $("callBtn").textContent = "📹 Join video call";
+  $("micBtn").hidden = $("camBtn").hidden = true;
+}
+$("callBtn").onclick = async () => {
+  if (joining) return;
+  joining = true;
+  if (local) leaveCall(); else await joinCall();
+  joining = false;
+};
+function flip(tracks, button, on, off){
+  tracks.forEach(t => t.enabled = !t.enabled);
+  $(button).textContent = tracks[0]?.enabled ? on : off;
+}
+$("micBtn").onclick = () => flip(local.getAudioTracks(), "micBtn", "🎤 Mic on", "🔇 Mic off");
+$("camBtn").onclick = () => flip(local.getVideoTracks(), "camBtn", "📷 Camera on", "🚫 Camera off");
+
+// drag to move, click to resize
+$("cam").onpointerdown = e => {
+  const box = $("cam"), stage = $("stage");
+  const x = e.clientX, y = e.clientY, left = box.offsetLeft, top = box.offsetTop;
+  let moved = false;
+  box.setPointerCapture(e.pointerId);
+  box.onpointermove = m => {
+    moved ||= Math.abs(m.clientX - x) + Math.abs(m.clientY - y) > 6;
+    if (!moved) return;
+    box.style.right = "auto";
+    box.style.left = Math.max(0, Math.min(left + m.clientX - x, stage.clientWidth - box.offsetWidth)) + "px";
+    box.style.top = Math.max(0, Math.min(top + m.clientY - y, stage.clientHeight - box.offsetHeight)) + "px";
+  };
+  box.onpointerup = () => {
+    box.onpointermove = box.onpointerup = null;
+    if (!moved) { box.classList.toggle("big"); $("them").play().catch(() => {}); }
+  };
+};
+// a moved window could end up outside a smaller screen, so send it back to the corner
+const resetCam = () => Object.assign($("cam").style, { left:"", top:"", right:"" });
+addEventListener("resize", resetCam);
+document.addEventListener("fullscreenchange", resetCam);
+
 /* ---------- connection ---------- */
 function wire(c){
   conn = c; lastSeen = now();
@@ -176,6 +284,7 @@ function wire(c){
     lastSeen = now();
     $("status").textContent = "Connected ❤️";
     send({ type:"file", file:myFile });
+    if (local) send({ type:"call", on:true });
     if (isHost) send({ type:"state", playing:state.playing, pos:expected(), rev:state.rev });
     log("Connected.");
   });
@@ -191,13 +300,19 @@ function wire(c){
     }
     else if (m.type === "chat") { log("Partner: " + m.text); toast("💬 " + m.text); }
     else if (m.type === "react") fly(m.e);
+    else if (m.type === "call") {
+      theyJoined = m.on;
+      if (!m.on) hangUp();
+      else { if (!local) toast("Your partner is on video. Press Join video call"); startCall(); }
+      callNote();
+    }
   });
   c.on("close", () => lost(c));
   c.on("error", () => lost(c));
 }
 function lost(c){
   if (conn !== c) return;
-  conn = null; theirFile = null; showFiles();
+  conn = null; theirFile = null; theyJoined = false; hangUp(); showFiles();
   if (state.playing) { state = { playing:false, pos:expected(), at:now(), rev:state.rev + 1 }; apply(); }
   $("status").textContent = "Connection lost, reconnecting...";
   log("Your partner dropped off. Movie paused.");
@@ -225,6 +340,10 @@ function open(){
     const stale = !conn || !conn.open || now() - lastSeen > 5000 || conn.metadata?.token === c.metadata?.token;
     if (!isHost || !stale) return c.on("open", () => c.close());
     const old = conn; wire(c); old?.close();
+  });
+  peer.on("call", c => {
+    if (!local || isHost || c.peer !== "arn-" + room) return c.close();
+    hangUp(); c.answer(local); watchCall(c);
   });
   peer.on("disconnected", () => setTimeout(() => { if (!peer.destroyed && peer.disconnected) peer.reconnect(); }, 2000));
   peer.on("error", e => {

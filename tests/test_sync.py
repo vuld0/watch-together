@@ -13,12 +13,14 @@ from playwright.async_api import async_playwright
 
 TESTS = Path(__file__).resolve().parent
 APP = TESTS.parent / "index.html"
-URL = "http://app.test/"
+URL = "https://app.test/"   # camera access needs a secure origin
 
 
 async def main(video: str, screenshot: str | None):
     async with async_playwright() as p:
-        browser = await p.chromium.launch()
+        browser = await p.chromium.launch(args=[
+            "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream",
+        ])
         ctx = await browser.new_context(viewport={"width": 1000, "height": 950})
         fake = (TESTS / "fake-peer.js").read_text()
         await ctx.route("**/peerjs.min.js", lambda r: r.fulfill(body=fake, content_type="application/javascript"))
@@ -46,6 +48,25 @@ async def main(video: str, screenshot: str | None):
             assert abs(a[1] - b[1]) < 0.5, f"{label}: host={a[1]:.2f} guest={b[1]:.2f}"
             print("ok", label)
 
+        async def seeing_partner(page):
+            await page.wait_for_function("them.srcObject && them.videoWidth > 0", timeout=10000)
+
+        await host.click("#callBtn")
+        await guest.click("#callBtn")
+        await seeing_partner(host)
+        await seeing_partner(guest)
+        print("ok video call both ways")
+        await guest.click("#micBtn")
+        assert await guest.evaluate("local.getAudioTracks()[0].enabled") is False, "mic not muted"
+        print("ok mic mute")
+        await guest.click("#callBtn")
+        await asyncio.sleep(1)
+        assert await host.evaluate("them.srcObject") is None, "call not ended"
+        await guest.click("#callBtn")
+        await seeing_partner(host)
+        await seeing_partner(guest)
+        print("ok leave and rejoin call")
+
         await host.click("#play")
         await check("play", False)
         await guest.click('[data-skip="20"]')
@@ -69,6 +90,10 @@ async def main(video: str, screenshot: str | None):
         await guest.set_input_files("#file", video)
         await asyncio.sleep(1)
         await check("rejoin after reload", True)
+        await guest.click("#callBtn")
+        await seeing_partner(host)
+        await seeing_partner(guest)
+        print("ok call after reload")
 
         assert not errors, errors
         await browser.close()
