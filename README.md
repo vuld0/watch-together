@@ -5,7 +5,7 @@
 
 Watch movies together, miles apart. Each person plays their own local video file, and play, pause and seek stay in sync. No uploads.
 
-The app is called **Arre Ruk Na!** ("hey, hold on!").
+The app is called **Popcorn Door Se** ("popcorn from afar").
 
 ![The player with its sync controls](docs/screenshot.png)
 
