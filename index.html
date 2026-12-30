@@ -1,0 +1,326 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Watch together</title>
+<style>
+:root{--bg:#17101f;--card:#251a33;--line:#3d2c52;--text:#fdf4e8;--dim:#b9a8cc;--hot:#ff5c7a;--sun:#ffc145}
+*{box-sizing:border-box;margin:0}
+body{background:var(--bg);color:var(--text);font:16px/1.5 system-ui,sans-serif;padding:16px}
+main{max-width:980px;margin:auto}
+h1{color:var(--sun);font-size:2rem}
+.dim{color:var(--dim)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin-top:14px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+button,input,.btn{font:inherit;border-radius:10px;border:1px solid var(--line);padding:8px 14px;background:#33244a;color:var(--text)}
+button,.btn{cursor:pointer}
+button.main,.btn.main{background:var(--hot);border-color:var(--hot);color:#1a0810;font-weight:700}
+button:disabled{opacity:.4;cursor:default}
+[hidden]{display:none!important}
+#stage{position:relative;background:#000;border-radius:14px;overflow:hidden;margin-top:14px}
+video{display:block;width:100%;max-height:70vh;min-height:220px}
+#toast{position:absolute;top:12px;left:50%;transform:translateX(-50%);background:#000c;padding:6px 14px;border-radius:99px;pointer-events:none;white-space:nowrap;max-width:94%;overflow:hidden;text-overflow:ellipsis}
+#join{position:absolute;inset:0;margin:auto;width:max-content;height:max-content}
+#fly{position:absolute;inset:0;pointer-events:none;overflow:hidden}
+#fly span{position:absolute;bottom:60px;font-size:2.4rem;animation:up 2.4s ease-out forwards}
+@keyframes up{to{transform:translateY(-240px);opacity:0}}
+#bar{background:var(--card);padding:8px 10px}
+#seek{width:100%;padding:0;accent-color:var(--hot)}
+#stage:fullscreen,#stage.theater{display:flex;flex-direction:column;border-radius:0;margin:0}
+#stage.theater{position:fixed;inset:0;z-index:9}
+#stage:fullscreen video,#stage.theater video{flex:1;min-height:0;max-height:none}
+#log{height:130px;overflow-y:auto;margin-bottom:8px;overflow-wrap:anywhere}
+#msg{flex:1;min-width:0}
+</style>
+</head>
+<body>
+<main>
+<h1 id="title"></h1>
+<p class="dim" id="tagline">Miles apart, same scene.</p>
+
+<section class="card" id="lobby">
+  <div class="row">
+    <button class="main" id="create">Create room</button>
+    <span class="dim">or</span>
+    <input id="code" placeholder="Room code" maxlength="12" autocapitalize="off">
+    <button id="enter">Join</button>
+  </div>
+</section>
+
+<section id="room" hidden>
+  <div class="card row">
+    <span>Room: <b id="roomCode"></b></span>
+    <button id="copy">Copy invite link</button>
+    <span id="status" class="dim">Connecting...</span>
+  </div>
+  <div class="card row">
+    <label class="btn main">Choose movie<input type="file" id="file" accept="video/*,.mp4,.m4v,.webm,.mkv" hidden></label>
+    <label class="btn">Subtitles (.srt / .vtt)<input type="file" id="subs" accept=".srt,.vtt" hidden></label>
+    <span id="files" class="dim">Each of you picks your own copy. Nothing is uploaded.</span>
+  </div>
+  <div id="stage">
+    <video id="v" playsinline preload="auto"></video>
+    <div id="fly"></div>
+    <div id="toast" hidden></div>
+    <button class="main" id="join" hidden>Tap to join, the movie is playing</button>
+    <div id="bar">
+      <input type="range" id="seek" min="0" max="0" step="0.1" value="0" aria-label="Seek">
+      <div class="row">
+        <button class="main" id="play">Play</button>
+        <button data-skip="-20">-20s</button><button data-skip="-10">-10s</button>
+        <button data-skip="10">+10s</button><button data-skip="20">+20s</button>
+        <span id="time" class="dim">0:00 / 0:00</span>
+        <input type="range" id="vol" min="0" max="1" step="0.05" value="1" aria-label="Volume" style="width:90px;padding:0">
+        <button id="full">Full screen</button>
+      </div>
+      <div class="row" id="reacts" style="margin-top:6px">
+        <button>❤️</button><button>😂</button><button>😭</button><button>😱</button>
+        <button data-say="Wait, hold on! ✋">Wait!</button>
+        <button data-say="Snack break 🍿">Snack break</button>
+        <button data-say="Go back, I missed that 👀">Missed that</button>
+        <button data-say="Did you fall asleep? 😴">Asleep?</button>
+      </div>
+    </div>
+  </div>
+  <div class="card">
+    <div id="log"></div>
+    <form class="row" id="chat"><input id="msg" placeholder="Say something..." maxlength="300" autocomplete="off"><button>Send</button></form>
+  </div>
+</section>
+</main>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.5/peerjs.min.js"></script>
+<script>
+const APP_NAME = "Arre Ruk Na!";   // change the name here
+
+const $ = id => document.getElementById(id);
+const v = $("v");
+document.title = $("title").textContent = APP_NAME;
+
+let token = Math.random().toString(36).slice(2);   // survives a reload, so you get your seat back
+try { token = sessionStorage.getItem("arnToken") || token; sessionStorage.setItem("arnToken", token); } catch {}
+let peer, conn, isHost, room, lastSeen = 0, rtt = 0;
+// shared truth: playing or not, position (seconds) at local time `at`; rev orders changes
+let state = { playing:false, pos:0, at:performance.now(), rev:0 };
+let myFile = null, theirFile = null, seeking = false;
+
+const now = () => performance.now();
+const expected = () => {
+  const p = state.pos + (state.playing ? (now() - state.at) / 1000 : 0);
+  return v.duration ? Math.min(p, v.duration) : p;
+};
+const fmt = s => { s = Math.max(0, Math.floor(s || 0)); const h = Math.floor(s/3600), m = Math.floor(s/60)%60;
+  return (h ? h + ":" + String(m).padStart(2,"0") : m) + ":" + String(s%60).padStart(2,"0"); };
+const online = () => conn && conn.open;
+const send = m => { if (online()) conn.send(m); };
+
+let toastTimer;
+function toast(t){ $("toast").textContent = t; $("toast").hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => $("toast").hidden = true, 2500); }
+function log(t){ const d = document.createElement("div"); d.textContent = t; $("log").append(d); $("log").scrollTop = 1e9; }
+function fly(e){ const s = document.createElement("span"); s.textContent = e; s.style.left = (10 + Math.random()*80) + "%"; $("fly").append(s); setTimeout(() => s.remove(), 2500); }
+
+/* ---------- sync ---------- */
+function apply(){
+  if (!myFile || !v.duration) return;
+  const t = expected();
+  if (Math.abs(v.currentTime - t) > 0.3) v.currentTime = t;
+  v.playbackRate = 1;
+  if (state.playing && t < v.duration) {
+    v.play().then(() => $("join").hidden = true).catch(e => { if (e.name === "NotAllowedError") $("join").hidden = false; });
+  } else { v.pause(); $("join").hidden = true; }
+  render();
+}
+// a change made by me: apply here, tell the other side
+function change(playing, pos, note){
+  if (!myFile || !v.duration) return toast("Choose a movie first");
+  if (playing && online() && !theirFile) return toast("Your partner hasn't chosen the movie yet");
+  pos = Math.max(0, Math.min(pos, v.duration));
+  if (playing && pos >= v.duration - 0.1) pos = 0;
+  state = { playing, pos, at:now(), rev:state.rev + 1 };
+  apply();
+  send({ type:"state", playing, pos, rev:state.rev, note });
+  toast(note);
+}
+function receive(m){
+  // newer change wins; if both pressed at the same instant, the room creator wins
+  if (m.rev < state.rev || (m.rev === state.rev && isHost)) return;
+  state = { playing:m.playing, pos:m.pos + (m.playing ? rtt/2000 : 0), at:now(), rev:m.rev };
+  apply();
+  if (m.note) toast("Partner: " + m.note);
+}
+const toggle = () => change(!state.playing, expected(), state.playing ? "Pause ⏸" : "Play ▶");
+const skip = s => change(state.playing, expected() + s, (s > 0 ? "+" : "") + s + "s");
+
+// small drift: nudge speed; big drift: jump
+setInterval(() => {
+  if (!myFile || !state.playing || v.paused || v.seeking) return;
+  const d = expected() - v.currentTime;
+  if (Math.abs(d) > 1) v.currentTime = expected();
+  else v.playbackRate = Math.abs(d) > 0.15 ? 1 + Math.sign(d) * 0.05 : 1;
+}, 500);
+
+// heartbeat: ping, plus the host repeats the truth so a missed message heals
+setInterval(() => {
+  if (!online()) return;
+  send({ type:"ping", t:now() });
+  if (isHost) send({ type:"state", playing:state.playing, pos:expected(), rev:state.rev });
+  if (now() - lastSeen > 8000) conn.close(), lost(conn);
+}, 2000);
+
+/* ---------- connection ---------- */
+function wire(c){
+  conn = c; lastSeen = now();
+  c.on("open", () => {
+    if (conn !== c) return;
+    lastSeen = now();
+    $("status").textContent = "Connected ❤️";
+    send({ type:"file", file:myFile });
+    if (isHost) send({ type:"state", playing:state.playing, pos:expected(), rev:state.rev });
+    log("Connected.");
+  });
+  c.on("data", m => {
+    if (conn !== c) return;
+    lastSeen = now();
+    if (m.type === "state") receive(m);
+    else if (m.type === "ping") send({ type:"pong", t:m.t });
+    else if (m.type === "pong") rtt = now() - m.t;
+    else if (m.type === "file") {
+      theirFile = m.file; showFiles();
+      if (!m.file && state.playing) change(false, expected(), "Paused, one side hasn't loaded the movie");
+    }
+    else if (m.type === "chat") { log("Partner: " + m.text); toast("💬 " + m.text); }
+    else if (m.type === "react") fly(m.e);
+  });
+  c.on("close", () => lost(c));
+  c.on("error", () => lost(c));
+}
+function lost(c){
+  if (conn !== c) return;
+  conn = null; theirFile = null; showFiles();
+  if (state.playing) { state = { playing:false, pos:expected(), at:now(), rev:state.rev + 1 }; apply(); }
+  $("status").textContent = "Connection lost, reconnecting...";
+  log("Your partner dropped off. Movie paused.");
+  if (!isHost) setTimeout(dial, 2000);
+}
+function dial(){
+  if (isHost || conn || !peer || peer.destroyed) return;
+  if (peer.disconnected) peer.reconnect();
+  const c = peer.connect("arn-" + room, { reliable:true, metadata:{ token } });
+  wire(c);
+  setTimeout(() => { if (conn === c && !c.open) { c.close(); conn = null; dial(); } }, 8000);
+}
+function start(code, host){
+  if (!window.Peer) return alert("The connection library didn't load. Check your internet and reload.");
+  room = code; isHost = host;
+  location.hash = code;
+  try { if (host) sessionStorage.setItem("arnHost", code); } catch {}
+  $("lobby").hidden = true; $("room").hidden = false; $("roomCode").textContent = code;
+  open();
+}
+function open(){
+  peer = isHost ? new Peer("arn-" + room) : new Peer();
+  peer.on("open", () => { if (isHost) { if (!online()) $("status").textContent = "Waiting... send the invite link"; } else dial(); });
+  peer.on("connection", c => {
+    const stale = !conn || !conn.open || now() - lastSeen > 5000 || conn.metadata?.token === c.metadata?.token;
+    if (!isHost || !stale) return c.on("open", () => c.close());
+    const old = conn; wire(c); old?.close();
+  });
+  peer.on("disconnected", () => setTimeout(() => { if (!peer.destroyed && peer.disconnected) peer.reconnect(); }, 2000));
+  peer.on("error", e => {
+    if (e.type === "unavailable-id") { peer.destroy(); $("status").textContent = "Reopening the room..."; setTimeout(open, 3000); }
+    else if (e.type === "peer-unavailable") { const c = conn; conn = null; c?.close(); $("status").textContent = "Room isn't open yet, retrying..."; setTimeout(dial, 3000); }
+    else $("status").textContent = "Problem: " + e.type + ". Try reloading the page.";
+  });
+}
+
+/* ---------- files and subtitles ---------- */
+function showFiles(){
+  let t = myFile ? "Yours: " + myFile.name : "You haven't chosen a movie";
+  if (online()) t += theirFile ? " · Partner's: " + theirFile.name : " · Waiting for your partner's movie";
+  if (myFile && theirFile && Math.abs(myFile.duration - theirFile.duration) > 2)
+    t += " ⚠️ Lengths differ (" + fmt(myFile.duration) + " vs " + fmt(theirFile.duration) + "), maybe different versions";
+  $("files").textContent = t;
+}
+$("file").onchange = e => {
+  const f = e.target.files[0]; if (!f) return;
+  myFile = null; send({ type:"file", file:null });
+  URL.revokeObjectURL(v.src);
+  v.src = URL.createObjectURL(f);
+  v.onloadedmetadata = () => {
+    myFile = { name:f.name, duration:v.duration };
+    $("seek").max = v.duration;
+    send({ type:"file", file:myFile }); showFiles(); apply();
+  };
+  v.onerror = () => { $("files").textContent = "This browser can't play that file. MP4 (H.264 video + AAC audio) works best."; };
+};
+$("subs").onchange = async e => {
+  const f = e.target.files[0]; if (!f) return;
+  let t = await f.text();
+  if (!t.trimStart().startsWith("WEBVTT")) t = "WEBVTT\n\n" + t.replace(/\r/g,"").replace(/(\d\d:\d\d:\d\d),(\d{3})/g, "$1.$2");
+  v.querySelectorAll("track").forEach(x => x.remove());
+  const tr = document.createElement("track");
+  tr.kind = "subtitles"; tr.default = true; tr.src = URL.createObjectURL(new Blob([t], { type:"text/vtt" }));
+  v.append(tr); tr.track.mode = "showing"; toast("Subtitles added");
+};
+
+/* ---------- controls ---------- */
+function render(){
+  $("play").textContent = state.playing ? "Pause" : "Play";
+  const t = seeking ? +$("seek").value : expected();
+  if (!seeking) $("seek").value = t;
+  $("time").textContent = fmt(t) + " / " + fmt(v.duration);
+}
+setInterval(render, 250);
+v.onended = () => { if (state.playing) { state = { ...state, playing:false, pos:v.duration, at:now() }; render(); } };
+v.onclick = toggle;
+$("play").onclick = toggle;
+$("join").onclick = apply;
+document.querySelectorAll("[data-skip]").forEach(b => b.onclick = () => skip(+b.dataset.skip));
+$("seek").oninput = () => { seeking = true; render(); };
+$("seek").onchange = () => { seeking = false; change(state.playing, +$("seek").value, "Jump → " + fmt(+$("seek").value)); };
+$("vol").oninput = () => v.volume = +$("vol").value;
+$("full").onclick = () => {
+  const s = $("stage");
+  if (document.fullscreenElement) document.exitFullscreen();
+  else if (s.requestFullscreen) s.requestFullscreen();
+  else s.classList.toggle("theater");          // iPhone
+};
+// keyboard media keys should also sync
+if (navigator.mediaSession) {
+  const set = (a, f) => { try { navigator.mediaSession.setActionHandler(a, f); } catch {} };
+  set("play", () => change(true, expected(), "Play ▶"));
+  set("pause", () => change(false, expected(), "Pause ⏸"));
+  set("seekbackward", () => skip(-10));
+  set("seekforward", () => skip(10));
+}
+document.addEventListener("keydown", e => {
+  if ($("room").hidden || e.target.matches("input:not([type=range]),textarea") || e.ctrlKey || e.metaKey) return;
+  const k = e.key;
+  if (k === " " || k === "k") toggle();
+  else if (k === "ArrowLeft") skip(e.shiftKey ? -20 : -10);
+  else if (k === "ArrowRight") skip(e.shiftKey ? 20 : 10);
+  else if (k === "f") $("full").click();
+  else return;
+  e.preventDefault();
+});
+document.querySelectorAll("#reacts button:not([data-skip])").forEach(b => b.onclick = () => {
+  if (b.dataset.say) say(b.dataset.say);
+  else { fly(b.textContent); send({ type:"react", e:b.textContent }); }
+});
+function say(text){ if (!online()) return toast("Nobody is connected yet"); send({ type:"chat", text }); log("You: " + text); toast("💬 " + text); }
+$("chat").onsubmit = e => { e.preventDefault(); const t = $("msg").value.trim(); if (t) { say(t); if (online()) $("msg").value = ""; } };
+
+/* ---------- lobby ---------- */
+const newCode = () => Array.from(crypto.getRandomValues(new Uint8Array(8)), n => "abcdefghjkmnpqrstuvwxyz23456789"[n % 31]).join("");
+$("create").onclick = () => start(newCode(), true);
+$("enter").onclick = () => { const c = $("code").value.trim().toLowerCase(); if (c) start(c, false); };
+$("copy").onclick = () => navigator.clipboard.writeText(location.href).then(() => toast("Link copied"), () => prompt("Send this link:", location.href));
+const fromLink = location.hash.slice(1);
+if (fromLink) {
+  let mine; try { mine = sessionStorage.getItem("arnHost"); } catch {}
+  start(fromLink, mine === fromLink);
+}
+</script>
+</body>
+</html>
