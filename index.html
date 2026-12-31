@@ -145,6 +145,15 @@ button.big{width:100%;font-size:1.15rem;padding:13px}
     <div id="log"></div>
     <form class="row" id="chat"><input id="msg" placeholder="Say something..." maxlength="300" autocomplete="off"><button>Send</button></form>
   </div>
+  <details class="card">
+    <summary>AI companion</summary>
+    <p class="dim">Needs <a href="https://github.com/vuld0/watch-together-mcp" target="_blank" rel="noopener" style="color:var(--sun)">watch-together-mcp</a> running on this computer. While it's on, your AI model can see whether the movie is playing, the time and length, and whether your partner is ready. It can play, pause and jump for both of you. Video, chat and call data are never sent.</p>
+    <form class="row" id="ai" style="margin-top:8px">
+      <input id="aiToken" type="password" placeholder="Pairing token" autocomplete="off" aria-label="Pairing token">
+      <button id="aiBtn">Turn on</button>
+      <span id="aiStatus" class="dim">Off</span>
+    </form>
+  </details>
 </section>
 </main>
 
@@ -395,6 +404,56 @@ function open(){
     else $("status").textContent = "Problem: " + e.type + ". Try reloading the page.";
   });
 }
+
+/* ---------- AI companion ---------- */
+// Off until you turn it on. Talks only to a program on this computer.
+const AI_URL = "ws://127.0.0.1:8765";
+let ai = null;
+const aiShow = text => { $("aiStatus").textContent = text; $("aiBtn").textContent = ai ? "Turn off" : "Turn on"; };
+// everything the AI is told. No file names, chat or call data
+const aiStatus = () => ({ playing:state.playing, position:myFile ? expected() : 0, duration:myFile ? myFile.duration : 0,
+  movie_loaded:!!myFile, partner_connected:!!online(), partner_has_movie:!!theirFile });
+function aiRun(name, args){
+  if (name === "status") return aiStatus();
+  let playing = state.playing, pos = expected(), note;
+  if (name === "play") { playing = true; note = "AI: Play ▶"; }
+  else if (name === "pause") { playing = false; note = "AI: Pause ⏸"; }
+  else if (name === "seek" && Number.isFinite(args.position)) { pos = args.position; note = "AI: Jump → " + fmt(pos); }
+  else throw new Error("This page can't do that. Update the app or the server.");
+  if (name !== "seek" && myFile && playing === state.playing) return aiStatus();   // already there
+  const rev = state.rev;
+  change(playing, pos, note);                          // the same path your buttons use
+  if (state.rev === rev) throw new Error($("toast").textContent);   // refused: say why
+  return aiStatus();
+}
+function aiOn(){
+  const token = $("aiToken").value.trim();
+  if (!token) return aiShow("Paste the pairing token first");
+  let ws;
+  try { ws = new WebSocket(AI_URL); } catch { return aiShow("This browser blocks the connection. Try Chrome."); }
+  ai = ws; aiShow("Connecting... if your browser asks, allow it");
+  ws.onopen = () => ws.send(JSON.stringify({ type:"hello", token }));
+  ws.onmessage = e => {
+    if (ai !== ws) return;
+    const m = JSON.parse(e.data);
+    if (m.type === "ready") aiShow("On");
+    if (m.type !== "cmd") return;
+    let reply;
+    try { reply = { ok:true, data:aiRun(m.name, m.args) }; }
+    catch (err) { reply = { ok:false, error:err.message }; }
+    ws.send(JSON.stringify({ type:"result", id:m.id, ...reply }));
+  };
+  ws.onclose = e => {
+    if (ai !== ws) return;
+    ai = null;
+    aiShow(e.code === 4401 ? "Off: wrong token" : e.code === 4409 ? "Off: another tab connected" : "Off: can't reach the server. Is it running?");
+  };
+}
+$("ai").onsubmit = e => {
+  e.preventDefault();
+  if (!ai) return aiOn();
+  const ws = ai; ai = null; ws.close(); aiShow("Off");
+};
 
 /* ---------- files and subtitles ---------- */
 function showFiles(){

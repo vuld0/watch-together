@@ -1,5 +1,9 @@
 # Changelog
 
+## [Unreleased]
+### Added
+- Optional AI companion, off by default, that lets a local AI assistant play, pause and seek through [watch-together-mcp](https://github.com/vuld0/watch-together-mcp)
+
 ## [1.1.0] - 2026-12-30
 ### Added
 - Video call with mic and camera toggles, in a window you can move and resize
